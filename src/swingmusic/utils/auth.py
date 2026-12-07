@@ -11,6 +11,23 @@ from swingmusic.logger import log
 RESERVED_USERNAMES = {"guest"}
 
 
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 256
+
+
+def password_error(password: str | None) -> dict | None:
+    """
+    Shared password policy for registration, admin-created accounts and
+    password changes. Returns an error payload (``{"msg", "error"}``) or None.
+    """
+    if not (MIN_PASSWORD_LENGTH <= len(password or "") <= MAX_PASSWORD_LENGTH):
+        return {
+            "msg": f"Password must be {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} characters",
+            "error": "weak_password",
+        }
+    return None
+
+
 def is_reserved_username(username: str) -> bool:
     """
     Returns True if the given username is reserved and therefore cannot be used

@@ -98,6 +98,13 @@ def load_endpoints(web: OpenAPI):
         # Auth
         web.register_api(swing_api.auth.api)
 
+        # E-mail accounts (/api/auth/register, /api/auth/login) and SMTP
+        # notifications (/api/notify)
+        from swingmusic.api import account as api_account
+
+        web.register_api(api_account.api)
+        web.register_api(api_account.notify_api)
+
         # Library services (scan, lyrics, covers, dropbox). ``api_lyrics`` is
         # the ``swingmusic.api.lyrics`` module: it must be imported here, by its
         # module path, before the lyrics plugin; importing it as an attribute
@@ -159,6 +166,8 @@ def check_auth_need() -> bool:
         "/auth/logout",
         "/auth/refresh",
         "/auth/profile/create",
+        "/api/auth/register",
+        "/api/auth/login",
         "/events",
         "/docs",
         "/onboarding-data",

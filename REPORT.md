@@ -5,6 +5,66 @@
 данные в `/tmp/musicapp-test`, тестовый Yandex — локальная заглушка из `/tmp`
 (сеть не использовалась, реальный `YM_TOKEN` не читался).
 
+## Обновление 2026-12-07 (2): админ-управление пользователями и SMTP (коммиты `ae42a2b`, `7d90013`)
+
+| Проверка | Команда | Результат |
+|---|---|---|
+| Backend-тесты | `/opt/musicapp/.venv312/bin/python -m pytest tests -q -o addopts=""` | **214 passed** in 62.65s (+26: `test_api_admin_users.py` 18, `test_api_notify_admin.py` 8) |
+| Python-линтер | `/opt/musicapp/.venv312/bin/ruff check src tests` | `All checks passed!` |
+| Живая проверка на :1971 | — | **не выполнялась**: порт 1971 уже был занят чужим процессом `swingmusic 0.0.0.0:1971` (cwd `/tmp/sm-admin-sbx`, запущен не мной за ~20 с до проверки). Не останавливал его и не поднимал сервер на другом порту. HTTP-поведение проверено только через Flask test client (тот же app, тот же JWT `before_request`) |
+| Клиент | — | не менялся и не пересобирался: онбординг уже требует ≥ 8 символов, ошибки create/update показываются из `msg` ответа |
+
+Найдено и исправлено в `api/auth.py` / `models/user.py`:
+
+* `GET /auth/users` для вошедшего **не-админа** отдавал 200 с пустым списком → теперь **403**.
+  Админ всегда получает всех (раньше при `usersOnLogin=false` админ видел только guest).
+  Анонимный экран входа по-прежнему получает только `id/username/image/firstname`.
+  Пароля в ответах не было и раньше (`todict` удаляет его); добавлен `public_user()`,
+  который гарантирует это для всех ответов `/auth/*`, и тесты проверяют весь JSON рекурсивно.
+* **500 на экране входа**: `User.todict_simplified()` падал с `KeyError: 'firstname'` для любого
+  аккаунта, созданного через `/api/auth/register` (`extra = {"email": ...}`). Исправлено.
+* `POST /auth/profile/create` принимал пароль любой длины (в т.ч. первый админ без проверки вообще) →
+  общая политика 8–256 символов (`utils.auth.password_error`, та же, что в `/api/auth/register`),
+  ошибка `400 {"error":"weak_password"}`. Пустой username → 400.
+* `PUT /auth/profile/update`: новый пароль проходит ту же политику; ответ без хеша (тест сверяет,
+  что хеш из БД не встречается в теле ответа). Защита «нельзя снять admin с последнего админа»
+  уже работала — покрыта тестом, включая разрешённый случай при двух админах.
+* `DELETE /auth/profile/delete`: удаление последнего админа запрещено (работало, теперь проверка
+  опирается на роль цели, а не только на имя); неизвестный пользователь → **404** (было 200 «deleted»).
+
+SMTP для админки (`api/account.py`):
+
+* `GET /api/notify/status` → `{"configured", "host", "from"}` (+ `error` при неверных `SMTP_*`,
+  например `SMTP_SECURITY=bogus`). `configured` сохранён — клиент (`config.ts`) читает только его.
+  Тест проверяет, что значение `SMTP_PASSWORD` в ответ не попадает.
+* `POST /api/notify/test` (только админ) → письмо на `extra.email` текущего пользователя через
+  локальный SMTP из `tests/helpers/smtp_server.py`; 503 без/с битым SMTP, 502 при ошибке
+  авторизации SMTP, 400 `no_recipient`, 403 не-админ, 401 без токена.
+
+Изменения в существующих тестах: фикстуры логина в `test_api_drop.py`, `test_api_scan.py`,
+`test_api_lyrics_covers.py`, `test_api_account.py` создавали пользователя с 6-символьным паролем
+`secret` — заменён на `secret-pass`; `test_notify_status` проверяет ключ `configured`, а не точное
+равенство словаря.
+
+Осталось: в веб-клиенте управление пользователями уже есть (`views/ym/UsersPage.vue`,
+настройки «Accounts»), но кнопки «отправить тестовое письмо» (`POST /api/notify/test`) и показа
+host/from из `/api/notify/status` пока нет — клиент в этой задаче не менялся;
+живой прогон на :1971, когда порт освободится.
+
+## Обновление 2026-12-07: e-mail аккаунты и SMTP (коммит `21c60da`)
+
+| Проверка | Команда | Результат |
+|---|---|---|
+| Backend-тесты | `.venv312/bin/python -m pytest repo/tests -q -o addopts=""` | **188 passed** (+35: `test_api_account.py`, `test_mailer.py`) |
+| Python-линтер | `.venv312/bin/ruff check repo/src repo/tests` | `All checks passed!` |
+| Клиент-тесты (master `a08f062`) | `vitest run` | **8 файлов / 30 тестов passed** |
+| Сборка клиента | `vite build` | exit 0 |
+| Живая проверка | сервер на :1971, данные в `/tmp/musicapp-auth-live`, локальный SMTP на :2526 | register 201, повтор 409, неверный пароль 401, Bearer 200, `/api/notify` 401 без токена / 200 с токеном, письма дошли |
+
+Новое: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/notify/status`, `POST /api/notify`,
+`lib/mailer.py` (SMTP через `SMTP_*`), `SWINGMUSIC_REGISTRATION`. Подробности — в `README_FORK.md` и в
+`/opt/musicapp/ios-clean/REPORT.md`. Таблица ниже относится к прошлому прогону (2026-12-04).
+
 ## Итог проверок (последний прогон)
 
 | Проверка | Команда | Результат |

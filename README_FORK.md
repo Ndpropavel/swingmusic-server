@@ -41,6 +41,13 @@ npm ci                      # или npm install
 | `SWINGMUSIC_SCAN_INTERVAL` | из настроек, 10 | интервал периодического скана в **минутах** |
 | `YM_TOKEN` | — | OAuth-токен Yandex Music |
 | `SWINGMUSIC_DROP_DIR` | `MUSIC_DIR` → первый корень библиотеки | каталог, куда скачиваются файлы по ссылке (ставится перед MUSIC_DIR) |
+| `SWINGMUSIC_REGISTRATION` | `open` | `closed` — самостоятельная регистрация запрещена (первый аккаунт-админ создаётся всегда) |
+| `SMTP_HOST` | — | SMTP-сервер; не задан — почта выключена (`/api/notify` → 503) |
+| `SMTP_PORT` | `587` (`465` при `ssl`) | порт SMTP |
+| `SMTP_SECURITY` | `starttls` | `starttls`, `ssl` или `none` |
+| `SMTP_USER` / `SMTP_PASSWORD` | — | логин SMTP (пусто — без AUTH) |
+| `SMTP_FROM` | `SMTP_USER` | адрес отправителя |
+| `SMTP_TIMEOUT` | `15` | таймаут соединения, секунды |
 
 `CONFIG_DIR` — каталог верхнего уровня: приложение работает в `<CONFIG_DIR>/swingmusic/`.
 
@@ -99,6 +106,28 @@ cd webclient
 | `POST` | `/api/drop` | поставить ссылку SoundCloud/Yandex в очередь: `{"url": "..."}` → `{"job_id": "..."}` |
 | `GET` | `/api/drop` | последние задания |
 | `GET` | `/api/drop/<job_id>` | задание: состояние, прогресс, статус каждого трека |
+| `POST` | `/api/auth/register` | регистрация `{"email","password","username"?}` → 201 + `accesstoken`/`refreshtoken`/`user` и cookie; первый аккаунт — админ |
+| `POST` | `/api/auth/login` | вход `{"email","password"}` (в `email` можно передать и username) → 200 с токенами; 401 при ошибке, 429 после 10 неудач за 5 мин |
+| `GET` | `/api/notify/status` | `{"configured": bool, "host": str\|null, "from": str\|null}` (+ `"error"`, если `SMTP_*` заданы неверно); логин/пароль SMTP не отдаются. Ключ `configured` — как раньше |
+| `POST` | `/api/notify` | письмо `{"subject","message","to"?}`; без `to` — себе; чужие адреса — только админ; 503 без SMTP, 502 при ошибке SMTP |
+| `POST` | `/api/notify/test` | **админ**: тестовое письмо на e-mail текущего пользователя → `{"sent","recipients","host","from"}`; 403 не-админ, 400 `no_recipient` (у аккаунта нет e-mail), 503 SMTP не настроен/настроен неверно, 502 ошибка SMTP |
+
+### Управление пользователями (upstream-ручки `/auth/*`, поведение уточнено форком)
+
+| Метод | Путь | Кто | Поведение |
+|---|---|---|---|
+| `GET` | `/auth/users[?simplified=true]` | админ | все аккаунты (`id, username, image, roles, extra`), всегда без `password`; фильтр `usersOnLogin` на админа не действует; `settings: {enableGuest, usersOnLogin}` |
+| `GET` | `/auth/users` | аноним | только для экрана входа: `id, username, image, firstname`, и только если включён `usersOnLogin` (иначе — лишь guest) |
+| `GET` | `/auth/users` | вошедший не-админ | **403** `{"error":"forbidden"}` |
+| `POST` | `/auth/profile/create` | админ (первый — без токена, станет админом) | `{"username","password"}`; пароль 8–256 символов, иначе 400 `weak_password`; пустой username — 400; ответ без хеша |
+| `PUT` | `/auth/profile/update` | сам себе / админ любому | `{"id"?, "username"?, "password"?, "roles"?}`; новый пароль — та же политика; роли меняет только админ; снять `admin` с последнего админа нельзя (400); ответ без хеша |
+| `DELETE` | `/auth/profile/delete` | админ | `{"username"}`; себя — 400, последнего админа — 400, неизвестного — 404 |
+
+Коды ошибок регистрации/входа (`error` в теле): `invalid_email`, `weak_password` (пароль 8–256
+символов), `username_reserved`, `email_taken` (409), `username_taken` (409), `registration_closed` (403),
+`invalid_credentials` (401), `throttled` (429, заголовок `Retry-After`). Email хранится в
+`user.extra.email` — схема БД не меняется, старые аккаунты (только username) продолжают работать
+через `/auth/login` и `/api/auth/login`. Если SMTP настроен, после регистрации уходит приветственное письмо.
 
 Формат `GET /api/lyrics/<track_id>`:
 

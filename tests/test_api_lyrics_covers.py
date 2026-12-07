@@ -14,7 +14,7 @@ from tests.helpers.audio import jpeg_bytes, write_mp3_with_id3
 
 def login(test_client):
     resp = test_client.post(
-        "/auth/profile/create", json={"username": "tester", "password": "secret"}
+        "/auth/profile/create", json={"username": "tester", "password": "secret-pass"}
     )
     assert resp.status_code == 200
 

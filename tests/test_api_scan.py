@@ -52,7 +52,7 @@ def test_scan_endpoint_indexes_new_files(env, client, monkeypatch):
 
 def _login(client):
     """First request creates the admin and sets the JWT cookie."""
-    resp = client.post("/auth/profile/create", json={"username": "tester", "password": "secret"})
+    resp = client.post("/auth/profile/create", json={"username": "tester", "password": "secret-pass"})
     assert resp.status_code == 200
 
 

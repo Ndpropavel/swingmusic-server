@@ -16,7 +16,7 @@ class User:
 
     def todict(self):
         this_dict = asdict(self)
-        del this_dict["password"]
+        this_dict.pop("password", None)
 
         if type(this_dict["roles"]) is str:
             # INFO: this is an attempt to fix string roles!
@@ -32,5 +32,7 @@ class User:
             "id": self.id,
             "username": self.username,
             "image": self.image,
-            "firstname": self.extra["firstname"] if self.extra else "",
+            "firstname": (self.extra or {}).get("firstname", "")
+            if isinstance(self.extra, dict)
+            else "",
         }

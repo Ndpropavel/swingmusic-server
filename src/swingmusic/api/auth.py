@@ -27,6 +27,7 @@ from swingmusic.utils.auth import (
     check_password,
     hash_password,
     is_reserved_username,
+    password_error,
 )
 
 bp_tag = Tag(name="Auth", description="Authentication stuff")
@@ -48,6 +49,16 @@ def admin_required():
         return decorator
 
     return wrapper
+
+
+def public_user(user) -> dict:
+    """
+    Serialise a user for API responses. Never contains the password hash,
+    whatever ``todict`` of the model does.
+    """
+    data = user.todict() if hasattr(user, "todict") else dict(user)
+    data.pop("password", None)
+    return data
 
 
 def create_new_token(user: dict):
@@ -213,6 +224,9 @@ def update_profile(body: UpdateProfileBody):
                 return {"msg": "Cannot remove the only admin"}, 400
 
     if user["password"]:
+        weak = password_error(user["password"])
+        if weak:
+            return weak, 400
         user["password"] = hash_password(user["password"])
 
     # remove empty values
@@ -227,7 +241,7 @@ def update_profile(body: UpdateProfileBody):
     try:
         # return authdb.update_user(clean_user)
         UserTable.update_one(clean_user)
-        return UserTable.get_by_id(user["id"]).todict()
+        return public_user(UserTable.get_by_id(user["id"]))
     except sqlite3.IntegrityError:
         return {"msg": "Username already exists"}, 400
 
@@ -240,6 +254,13 @@ def create_user(body: UpdateProfileBody):
     """
     if is_reserved_username(body.username):
         return {"msg": "Username 'guest' is reserved"}, 400
+
+    if not body.username.strip():
+        return {"msg": "Username and password are required", "error": "invalid_request"}, 400
+
+    weak = password_error(body.password)
+    if weak:
+        return weak, 400
 
     # INFO: If there are no existing users in the database, add the new user as admin
     users = UserTable.get_all()
@@ -258,7 +279,7 @@ def create_user(body: UpdateProfileBody):
 
         # INFO: Also return the user home directory.
         # This is used to show the user home directory in the onboarding screen.
-        response = {"user": user.todict(), "userhome": str(Path.home().resolve())}
+        response = {"user": public_user(user), "userhome": str(Path.home().resolve())}
         # return response with cookies
         res = jsonify(response)
         token = create_new_token(user.todict())
@@ -267,9 +288,6 @@ def create_user(body: UpdateProfileBody):
 
     if not current_user or "admin" not in current_user["roles"]:
         return {"msg": "Only admins can do that!"}, 403
-
-    if not body.username or not body.password:
-        return {"msg": "Username and password are required"}, 400
 
     user = {
         "username": body.username,
@@ -287,7 +305,7 @@ def create_user(body: UpdateProfileBody):
     if user:
         # TODO: Return the user inside a dict and refactor webclient
         HomepageStore.entries["recently_played"].add_new_user(user.id)
-        return user.todict()
+        return public_user(user)
 
     return {
         "msg": "Failed to create user",
@@ -337,17 +355,17 @@ def delete_user(body: DeleteUseBody):
     if body.username == current_user["username"]:
         return {"msg": "Sorry! you cannot delete yourselfu"}, 400
 
+    target = UserTable.get_by_username(body.username)
+    if target is None:
+        return {"msg": "User not found"}, 404
+
     # prevent deleting the only admin
-    users = UserTable.get_all()
-    admins = [user for user in users if "admin" in user.roles]
-    if len(admins) == 1 and admins[0].username == body.username:
+    admins = [user for user in UserTable.get_all() if "admin" in user.roles]
+    if "admin" in target.roles and len(admins) <= 1:
         return {"msg": "Cannot delete the only admin"}, 400
 
-    target = UserTable.get_by_username(body.username)
     UserTable.remove_by_username(body.username)
-
-    if target:
-        avatarlib.delete_avatar(target.image)
+    avatarlib.delete_avatar(target.image)
 
     return {"msg": f"User {body.username} deleted"}
 
@@ -445,9 +463,9 @@ def get_all_users(query: GetAllUsersQuery):
             "settings": settings,
         }
 
-    # if is normal user, return empty response
+    # only admins may list accounts; the anonymous login picker is handled below
     elif current_user:
-        return res
+        return {"msg": "Only admins can do that!", "error": "forbidden"}, 403
 
     # if not logged in and showing users on login is disabled, return empty response
     elif (
@@ -461,7 +479,9 @@ def get_all_users(query: GetAllUsersQuery):
     # if not settings["enableGuest"]:
     #     users = [user for user in users if user.username != "guest"]
 
-    if not settings["usersOnLogin"]:
+    # "show users on login" only limits the anonymous login picker,
+    # admins always see every account
+    if not is_admin and not settings["usersOnLogin"]:
         users = [user for user in users if user.username == "guest"]
 
     # reverse list to show latest users first
@@ -483,7 +503,7 @@ def get_all_users(query: GetAllUsersQuery):
     if query.simplified or not current_user:
         res["users"] = [user.todict_simplified() for user in users]
     else:
-        res["users"] = [user.todict() for user in users]
+        res["users"] = [public_user(user) for user in users]
 
     return res
 

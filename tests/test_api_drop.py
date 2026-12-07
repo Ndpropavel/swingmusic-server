@@ -57,7 +57,7 @@ def _Deduper():
 
 
 def login(client):
-    resp = client.post("/auth/profile/create", json={"username": "tester", "password": "secret"})
+    resp = client.post("/auth/profile/create", json={"username": "tester", "password": "secret-pass"})
     assert resp.status_code == 200
 
 
