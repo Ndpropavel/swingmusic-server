@@ -27,6 +27,10 @@ def setup_sqlite():
 
     LyricsCacheTable.__table__.create(DbEngine.engine, checkfirst=True)
 
+    from swingmusic.db.moderation import ensure_tables as ensure_moderation_tables
+
+    ensure_moderation_tables()
+
     from swingmusic.library.scanner import ensure_filepath_unique_index
 
     # one row per audio file, even in databases created by older versions

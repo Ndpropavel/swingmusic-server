@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from swingmusic.api.auth import create_new_token
 from swingmusic.db.userdata import UserTable
-from swingmusic.lib import mailer
+from swingmusic.lib import bans, mailer
 from swingmusic.store.general import GeneralStore
 from swingmusic.store.homepage import HomepageStore
 from swingmusic.utils.auth import (
@@ -125,8 +125,8 @@ def _client_key() -> str:
 
 
 def user_email(user) -> str:
-    extra = getattr(user, "extra", None) or {}
-    return mailer.normalize_email(extra.get("email") if isinstance(extra, dict) else "")
+    # ``extra`` may be a JSON string in older rows
+    return bans.user_email(user)
 
 
 def find_user_by_email(email: str):
@@ -275,10 +275,16 @@ def email_login(body: EmailLoginBody):
         throttle.fail(key)
         return {"msg": "Invalid e-mail or password", "error": "invalid_credentials"}, 401
 
+    throttle.reset(key)
+
+    # checked after the password, so strangers cannot probe for bans
+    ban = bans.active_ban(user)
+    if ban is not None:
+        return bans.banned_response(ban)
+
     if with_legacy:
         UserTable.update_one({"id": user.id, "password": hash_password(body.password)})
 
-    throttle.reset(key)
     return _token_response(user)
 
 

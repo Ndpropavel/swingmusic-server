@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from swingmusic.api.apischemas import FileStorage
 from swingmusic.config import UserConfig
 from swingmusic.db.userdata import UserTable
-from swingmusic.lib import artistimages, avatarlib
+from swingmusic.lib import artistimages, avatarlib, bans
 from swingmusic.utils.threading import background
 from swingmusic.store.general import GeneralStore
 from swingmusic.store.homepage import HomepageStore
@@ -96,6 +96,11 @@ def login(body: LoginBody):
 
     if not password_ok:
         return {"msg": "Hehe! invalid password"}, 401
+
+    # checked after the password, so strangers cannot probe for bans
+    ban = bans.active_ban(user)
+    if ban is not None:
+        return bans.banned_response(ban)
 
     # INFO: Rehash password if using legacy uuidv4 serverId
     if with_legacy:

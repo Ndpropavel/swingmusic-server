@@ -123,6 +123,31 @@ cd webclient
 | `PUT` | `/auth/profile/update` | сам себе / админ любому | `{"id"?, "username"?, "password"?, "roles"?}`; новый пароль — та же политика; роли меняет только админ; снять `admin` с последнего админа нельзя (400); ответ без хеша |
 | `DELETE` | `/auth/profile/delete` | админ | `{"username"}`; себя — 400, последнего админа — 400, неизвестного — 404 |
 
+### Модерация: баны, жалобы, апелляции (`api/moderation.py`, `lib/bans.py`, `db/moderation.py`)
+
+| Метод | Путь | Кто | Поведение |
+|---|---|---|---|
+| `POST` | `/api/admin/users/<username>/ban` | админ | `{"reason"?, "until"?}`; `until` — ISO 8601 дата/датавремя (без зоны = UTC) или unix ts, `null`/нет = навсегда → 200 `{username, banned, reason, until, until_ts, permanent, by, at}`. Себя — 400 `cannot_ban_self`, последнего активного админа — 400 `last_admin`, неизвестный — 404, `until` в прошлом/кривой — 400 `invalid_until`. Повторный бан заменяет прежний |
+| `POST` | `/api/admin/users/<username>/unban` | админ | → 200 `{username, banned:false, changed}` (`changed:false`, если бана не было) |
+| `GET` | `/api/admin/users/bans` | админ | `{"bans":[...]}` — только действующие (истёкшие не показываются) |
+| `GET` | `/api/admin/moderation/log?limit&offset` | админ | аудит: `{items:[{at, actor, action, target_type, target_id, details}], total}`; действия `ban`, `unban`, `complaint_<action>` |
+| `POST` | `/api/complaints` | вошедший (не guest) | `{"target_type":"user"\|"track"\|"playlist"\|"comment", "target_id", "reason", "details"?}` → 201 жалоба. `target_id`: username / trackhash / id плейлиста. `reason`: `spam, abuse, harassment, copyright, inappropriate, impersonation, other`. Ошибки: 400 `invalid_target_type` / `invalid_reason` / `cannot_report_self`, 404 `target_not_found`, **409 `duplicate`** — уже есть открытая жалоба этого юзера на тот же объект (в теле — существующая) |
+| `GET` | `/api/complaints/mine?limit&offset` | вошедший | свои жалобы со статусом и `resolution` |
+| `POST` | `/api/complaints/appeal` | **без токена** | `{"username"\|"email", "reason"}` → **всегда 202** (не раскрывает, есть ли аккаунт и забанен ли он); апелляция создаётся, только если аккаунт реально забанен, не больше одной ожидающей на аккаунт; 5 запросов/час с одного IP, дальше 429 + `Retry-After` |
+| `GET` | `/api/admin/complaints?status=&limit=&offset=` | админ | `status`: `open`, `appeal`, `resolved`, `rejected`, пусто = все; у элементов есть `reporter` (username) → `{items, total, limit, offset}` |
+| `POST` | `/api/admin/complaints/<id>/resolve` | админ | `{"action", "note"?, "ban_until"?}`. Для `open`: `ban` (только `target_type=user`, банит цель; иначе 400 `ban_not_applicable`) → `resolved`, `reject` → `rejected`, `dismiss` → `resolved` без действий. Для `appeal`: `unban` → `resolved` + снятие бана, `reject` → `rejected`, `dismiss` → `resolved`. Пишет `resolution` (`note` или текст по умолчанию), `resolved_by`, `action`. Закрытая — 409 `already_closed`, недопустимое действие — 400 `invalid_action` |
+
+Бан хранится в `user.extra["banned"] = {"until": ts|null, "reason", "by", "at"}` — схема `user` не
+менялась; `extra`, лежащий в БД строкой JSON (в т.ч. дважды закодированной), нормализуется.
+Забаненный получает **403** `{"error":"banned","msg":"Account is banned until …: <причина>", "reason",
+"until", "permanent", …}` от `/auth/login` и `/api/auth/login` (проверка после пароля — по неверному
+паролю бан не определить) и на **любой** запрос со старым access-токеном (cookie или Bearer) и при
+`/auth/refresh`: проверка в `user_lookup_loader` (`app_builder.config_jwt`). Истёкший бан перестаёт
+действовать сам и удаляется при следующем обращении. При бане/разбане/решении по жалобе или
+апелляции, если настроен SMTP и у аккаунта есть e-mail, уходит письмо нарушителю/апеллянту
+(и автору жалобы — об итоге); ошибки почты запрос не роняют. Таблицы `complaints` и
+`moderation_log` создаются при старте (`create_all` + `ensure_tables` для старых БД).
+
 Коды ошибок регистрации/входа (`error` в теле): `invalid_email`, `weak_password` (пароль 8–256
 символов), `username_reserved`, `email_taken` (409), `username_taken` (409), `registration_closed` (403),
 `invalid_credentials` (401), `throttled` (429, заголовок `Retry-After`). Email хранится в

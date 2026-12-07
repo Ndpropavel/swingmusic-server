@@ -32,7 +32,7 @@ def _import_models():
     from swingmusic import app_builder  # noqa: F401  (registers the API, which
     # imports every table module -- run before the metadata snapshot below)
 
-    for module in ("libdata", "userdata", "metadata", "lyricscache"):
+    for module in ("libdata", "userdata", "metadata", "lyricscache", "moderation"):
         importlib.import_module(f"swingmusic.db.{module}")
 
     for module in METADATA_MODULES:

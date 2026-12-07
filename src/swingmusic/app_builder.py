@@ -1,7 +1,7 @@
 import datetime as dt
 import pathlib
 
-from flask import Response, request
+from flask import Response, g, jsonify, request
 from flask_compress import Compress
 from flask_cors import CORS
 from flask_jwt_extended import (
@@ -20,6 +20,7 @@ from swingmusic import api as swing_api
 from swingmusic.api.plugins import lyrics as lyrics_plugin
 from swingmusic.premium import mixes_api, remote_api
 from swingmusic.db.userdata import UserTable
+from swingmusic.lib import bans
 from swingmusic.lib.crypto import load_jwt_secret
 from swingmusic.settings import Metadata, Paths
 from swingmusic.store.general import GeneralStore
@@ -67,7 +68,24 @@ def config_jwt(web):
         user = UserTable.get_by_id(userid)
 
         if user:
+            # a banned account loses every token it holds: the lookup fails
+            # and ``user_lookup_error_callback`` answers 403 "banned"
+            ban = bans.active_ban(user)
+            if ban is not None:
+                g.swing_ban = ban
+                return None
+
             return user.todict()
+
+    @jwt.user_lookup_error_loader
+    def user_lookup_error_callback(_jwt_header, jwt_data):
+        ban = g.pop("swing_ban", None)
+        if ban is not None:
+            body, status = bans.banned_response(ban)
+            return jsonify(body), status
+
+        # flask_jwt_extended's default answer
+        return jsonify({"msg": f"Error loading the user {jwt_data.get('sub')}"}), 401
 
 
 def load_endpoints(web: OpenAPI):
@@ -104,6 +122,12 @@ def load_endpoints(web: OpenAPI):
 
         web.register_api(api_account.api)
         web.register_api(api_account.notify_api)
+
+        # Bans, complaints and appeals (/api/admin/..., /api/complaints)
+        from swingmusic.api import moderation as api_moderation
+
+        web.register_api(api_moderation.admin_api)
+        web.register_api(api_moderation.complaints_api)
 
         # Library services (scan, lyrics, covers, dropbox). ``api_lyrics`` is
         # the ``swingmusic.api.lyrics`` module: it must be imported here, by its
@@ -168,6 +192,8 @@ def check_auth_need() -> bool:
         "/auth/profile/create",
         "/api/auth/register",
         "/api/auth/login",
+        # banned accounts cannot log in, so appeals go without a token
+        "/api/complaints/appeal",
         "/events",
         "/docs",
         "/onboarding-data",
