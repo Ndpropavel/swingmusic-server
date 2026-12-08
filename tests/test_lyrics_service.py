@@ -339,3 +339,13 @@ def test_cache_write_failure_is_not_fatal(tmp_path, cache, fake_yandex, monkeypa
     result = get_lyrics(make_track(path))
     assert result.status == "ok"
     assert result.source == "yandex"
+
+
+def test_synced_lines_have_no_separator_padding():
+    """.lrc keeps one space after the time tag; players show the line as-is."""
+    from swingmusic.lib.lyrics import Lyrics
+
+    lyrics = Lyrics("[00:01.00]  Эй, братик\n[00:03.00] Паром изо рта красить темноту\n")
+    lines = lyrics.format_synced_lyrics()
+    assert [line["text"] for line in lines] == ["Эй, братик", "Паром изо рта красить темноту"]
+    assert [line["time"] for line in lines] == [1000, 3000]

@@ -211,6 +211,10 @@ class Lyrics:
         time_tags = parse_time_tag(self.parsed_lyrics)
 
         for entry in time_tags:
+            # `[00:12.34] text` keeps the file's separator space in `body`; players draw
+            # the line as-is, so drop that padding and keep any deliberate indentation
+            # away from the edges of the line.
+            entry["body"] = str(entry["body"]).strip()
             minutes = entry["minute"]
             if "." in entry["seconds"]:
                 seconds = entry["seconds"].split(".")[0]
